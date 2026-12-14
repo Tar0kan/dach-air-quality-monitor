@@ -39,7 +39,7 @@ The DACH catalog holds **1,349 stations / 5,856 sensors**. OpenAQ's free tier al
 
 **Why per-location for the frequent job.** `/latest` returns the newest value for every
 sensor at a location in one response, so a six-sensor station costs one request instead of
-six. Polling per sensor would take ~5,856 requests — about two hours — against a 30-minute
+six. Polling per sensor would take ~5,856 requests: about two hours against a 30-minute
 refresh interval, so passes would overlap indefinitely. Per-location completes in ~6 minutes.
 
 **Why the backfill still exists.** `/latest` only ever returns the current value, so an
@@ -95,15 +95,15 @@ parameter.
 ## API
 
 ```
-GET /api/stations?country=DE          stations with their latest reading per parameter
-GET /api/sensors/{id}/readings?from=&to=   time series for one sensor
+GET /api/stations?country=DE
+GET /api/sensors/{id}/readings?from=&to=
 GET /actuator/health
 ```
 
 ## Running locally
 
 ```bash
-cp .env.example .env     # add an OpenAQ key: https://explore.openaq.org/register
+cp .env.example .env # add your own OpenAQ key from https://explore.openaq.org/register
 docker compose up --build
 ```
 
