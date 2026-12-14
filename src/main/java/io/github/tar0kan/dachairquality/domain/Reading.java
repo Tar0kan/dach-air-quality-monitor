@@ -24,18 +24,15 @@ public class Reading {
     @JoinColumn(name = "sensor_id", nullable = false)
     private Sensor sensor;
 
-    /** Start of the measurement window, as reported by OpenAQ (measured_at in the plan). */
     @Column(name = "measured_from", nullable = false)
     private Instant measuredFrom;
 
-    /** End of the measurement window, as reported by OpenAQ - this becomes the sensor's new watermark. */
     @Column(name = "measured_to", nullable = false)
     private Instant measuredTo;
 
     @Column(nullable = false)
     private Double value;
 
-    /** When our ingestion job actually wrote this row - distinct from measuredFrom/measuredTo. */
     @Column(name = "ingested_at", nullable = false)
     private Instant ingestedAt;
 
