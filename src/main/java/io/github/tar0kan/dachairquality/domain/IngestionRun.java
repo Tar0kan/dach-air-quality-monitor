@@ -21,8 +21,6 @@ public class IngestionRun {
     @Enumerated(EnumType.STRING)
     @Column(name = "job_type", nullable = false, length = 32)
     private IngestionJobType jobType;
-
-    /** Free-text scope for this run, e.g. a country code or "all". Useful for debugging in logs/DB. */
     private String scope;
 
     @Enumerated(EnumType.STRING)
