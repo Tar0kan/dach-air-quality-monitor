@@ -22,7 +22,7 @@ Three tables (`src/main/resources/db/migration/V1__init_schema.sql`):
 | `readings` | (sensor, measurement window) | `UNIQUE (sensor_id, measured_from)` |
 
 `ingestion_runs` records each scheduled job execution: type, scope, status, rows processed,
-error. Re-ingestion is safe by construction — the unique constraint plus `ON CONFLICT DO
+error. Re-ingestion is safe by construction - the unique constraint plus `ON CONFLICT DO
 NOTHING` in `ReadingBatchWriter` makes a repeated window a no-op, which an integration test
 asserts against a real Postgres.
 
@@ -64,12 +64,12 @@ parameter.
 
 ### Shown
 
-- **PM2.5, PM10, NO₂, O₃, SO₂** — fixed bands loosely based on EU/WHO guidance, labelled as
+- **PM2.5, PM10, NO₂, O₃, SO₂** - fixed bands loosely based on EU/WHO guidance. They are labelled as
   a simplified scale, not an official AQI (a real index combines pollutants over fixed
   averaging periods).
-- **CO, NO, PM1 and other pollutants** — no comparable published thresholds, so bands are
+- **CO, NO, PM1 and other pollutants** - no comparable published thresholds, so bands are
   quintiles of what is currently reporting, labelled as a relative scale.
-- The parameter list is built from the data, so a pollutant OpenAQ begins serving appears
+- The parameter list is built from the data. A pollutant OpenAQ begins serving appears
   without a code change.
 - A provenance panel names the source and gives the **newest** and **oldest** reading
   timestamps for the current selection.
@@ -81,7 +81,7 @@ parameter.
   They render grey, with the real value and timestamp in the station popup.
 - **Temperature, humidity and raw particle counts.** These come from the PM hardware's
   onboard sensor, inside the device housing next to the electronics, and read several
-  degrees warm — PurpleAir applies an 8 °F correction on their own map but not in the data
+  degrees warm. PurpleAir applies an 8 °F correction on their own map but not in the data
   feed. They stay in the popup, labelled uncorrected, and off the colour scale.
 - **NO₂, O₃, SO₂, CO in practice.** The catalog holds 849 NO₂, 601 O₃, 320 SO₂ and 187 CO
   sensors, but the stations still delivering data are low-cost PM networks; the
