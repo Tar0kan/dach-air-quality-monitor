@@ -1,0 +1,54 @@
+spring:
+  application:
+    name: dach-air-quality-monitor
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:dach_air_quality}
+    username: ${DB_USERNAME:dach_air_quality}
+    password: ${DB_PASSWORD:dach_air_quality}
+  jpa:
+    hibernate:
+      ddl-auto: validate   # schema is owned by Flyway, not Hibernate
+    open-in-view: false
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+server:
+  port: ${SERVER_PORT:8080}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      show-details: when-authorized
+      probes:
+        enabled: true   # exposes /actuator/health/liveness and /readiness for k8s probes
+
+openaq:
+  api-key: ${OPENAQ_API_KEY:}
+  base-url: https://api.openaq.org
+  country-ids: 50,89,92   # Germany, Austria, Switzerland
+  locations-page-size: 1000
+  measurements-page-size: 1000
+
+ingestion:
+  overlap: 2h
+  initial-backfill: 24h
+  request-delay: 1100ms                     # OpenAQ allows ~1 req/sec (300 per 5 min); stay just under it
+  max-station-staleness: 7d                 # skip stations OpenAQ says haven't reported in a week
+  sync-stations-on-startup: false           # set true (or INGESTION_SYNC_STATIONS_ON_STARTUP=true) to re-sync now
+  station-sync-cron: "0 0 3 * * *"          # once a day at 03:00
+  backfill-cron: "0 0 4 * * *"              # nightly gap-fill via the per-sensor measurements endpoint
+  reading-ingestion-fixed-rate-ms: 1800000  # every 30 minutes
+  reading-ingestion-initial-delay-ms: 60000 # 1 minute after startup
+
+logging:
+  level:
+    io.github.tar0kan.dachairquality: INFO

@@ -1,0 +1,15 @@
+target/
+.idea/
+*.iml
+.vscode/
+.DS_Store
+
+# Secrets - never commit real values
+.env
+k8s/secret.yaml
+
+# Build output and local debugging artifacts
+*.jar
+*.log
+*.hprof
+thread_dump*.txt

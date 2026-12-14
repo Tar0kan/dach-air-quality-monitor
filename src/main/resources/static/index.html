@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>DACH Air Quality Monitor</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css"/>
+    <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+    <style>
+        html, body { height: 100%; margin: 0; font-family: system-ui, sans-serif; }
+        #map { height: 100%; }
+        .panel {
+            background: white; padding: 10px 12px; border-radius: 6px;
+            box-shadow: 0 1px 4px rgba(0,0,0,0.3); font-size: 13px; line-height: 1.45;
+        }
+        .panel-title { font-weight: 600; margin-bottom: 5px; }
+        .panel select { font: inherit; padding: 4px; width: 100%; max-width: 230px; }
+        .panel .muted { color: #6b7280; font-size: 12px; }
+        .panel .note { color: #6b7280; font-size: 11px; margin-top: 6px; max-width: 230px; }
+        .coverage { margin-top: 5px; font-size: 12px; color: #374151; }
+
+        .legend-row { display: flex; align-items: center; gap: 7px; margin: 2px 0; }
+        .legend-row .swatch {
+            width: 13px; height: 13px; border-radius: 50%; flex: 0 0 auto;
+            border: 1px solid rgba(0,0,0,0.25);
+        }
+        .legend-row .range { font-variant-numeric: tabular-nums; min-width: 86px; }
+        .legend-row .band { color: #4b5563; }
+
+        .info-panel { max-width: 260px; }
+        .info-panel dl { margin: 6px 0 0 0; display: grid; grid-template-columns: auto 1fr; gap: 1px 8px; }
+        .info-panel dt { color: #6b7280; font-size: 12px; }
+        .info-panel dd { margin: 0; font-size: 12px; font-variant-numeric: tabular-nums; }
+
+        .station-popup h4 { margin: 0 0 6px 0; }
+        .station-popup table { border-collapse: collapse; font-size: 12px; }
+        .station-popup td { padding: 2px 8px 2px 0; }
+        .station-popup tr.selected td { font-weight: 600; }
+        .low-cost-badge {
+            display: inline-block; font-size: 11px; color: #92400e; background: #fef3c7;
+            padding: 1px 6px; border-radius: 4px; margin-left: 6px;
+        }
+    </style>
+</head>
+<body>
+<div id="map"></div>
+<script>
+    // Five-step palette, shared by every parameter: low to high.
+    const COLORS = ["#22c55e", "#eab308", "#f97316", "#ef4444", "#7e22ce"];
+    const NO_DATA_COLOR = "#9ca3af";
+
+    const CONCENTRATION_BANDS = ["Good", "Moderate", "Elevated", "High", "Very high"];
+    const RELATIVE_BANDS = ["Lowest 20%", "20–40%", "40–60%", "60–80%", "Highest 20%"];
+
+    /**
+     * Proper names for OpenAQ's parameter keys, which arrive as bare slugs like "no2" or
+     * "um003". Split into real pollutants and the ambient conditions some low-cost stations
+     * also publish, so the dropdown doesn't present humidity as if it were air quality.
+     */
+    const PARAMETERS = {
+        pm25:             { name: "PM2.5 — fine particles",        group: "Pollutants" },
+        pm10:             { name: "PM10 — coarse particles",       group: "Pollutants" },
+        pm1:              { name: "PM1 — ultrafine particles",     group: "Pollutants" },
+        no2:              { name: "NO₂ — nitrogen dioxide",        group: "Pollutants" },
+        no:               { name: "NO — nitric oxide",             group: "Pollutants" },
+        nox:              { name: "NOₓ — nitrogen oxides",         group: "Pollutants" },
+        o3:               { name: "O₃ — ozone",                    group: "Pollutants" },
+        so2:              { name: "SO₂ — sulphur dioxide",         group: "Pollutants" },
+        co:               { name: "CO — carbon monoxide",          group: "Pollutants" },
+        co2:              { name: "CO₂ — carbon dioxide",          group: "Pollutants" },
+        bc:               { name: "BC — black carbon",             group: "Pollutants" },
+        um003:            { name: "Particles ≥ 0.3 µm (count)",    group: "Conditions" },
+        temperature:      { name: "Temperature",                   group: "Conditions" },
+        relativehumidity: { name: "Relative humidity",             group: "Conditions" },
+        pressure:         { name: "Air pressure",                  group: "Conditions" }
+    };
+
+    // Short labels for the legend heading, where the full name would wrap badly.
+    const SHORT_NAMES = {
+        pm25: "PM2.5", pm10: "PM10", pm1: "PM1", no2: "NO₂", no: "NO", nox: "NOₓ",
+        o3: "O₃", so2: "SO₂", co: "CO", co2: "CO₂", bc: "Black carbon",
+        um003: "Particles ≥ 0.3 µm", temperature: "Temperature",
+        relativehumidity: "Relative humidity", pressure: "Air pressure"
+    };
+
+    // Simplified breakpoints in µg/m³, loosely informed by EU and WHO guidance.
+    // Visualization only - deliberately NOT an official AQI, which would combine several
+    // pollutants over fixed averaging periods rather than colouring one latest value.
+    const SCALES = {
+        pm25: [12, 35, 55, 150],
+        pm10: [20, 50, 100, 250],
+        no2:  [40, 90, 120, 230],
+        o3:   [60, 100, 140, 180],
+        so2:  [20, 80, 250, 350]
+    };
+
+    const PARAMETER_ORDER = ["pm25", "pm10", "no2", "o3", "so2", "co", "no", "nox", "pm1", "bc", "co2"];
+
+    /**
+     * Temperature, humidity and raw particle counts come from the PM hardware's onboard
+     * sensor, which sits inside the device housing next to the electronics and reads
+     * several degrees warm - PurpleAir corrects by 8°F on their own map but not in the data
+     * feed, so OpenAQ (and we) get the uncorrected value. They aren't air quality measures,
+     * and putting them behind a colour scale implies a precision they don't have, so they're
+     * kept out of the map and shown only in station details, labelled for what they are.
+     */
+    const UNMAPPED_GROUP = "Conditions";
+
+    /**
+     * A station that stopped reporting keeps its final value as "latest" forever - OpenAQ
+     * has DACH stations whose newest reading is from 2024. Colouring those would present
+     * two-year-old data as current air quality, so anything beyond this window is drawn as
+     * "no current reading". The real value and its timestamp stay in the popup; nothing is
+     * hidden, it just isn't dressed up as live. Source data is hourly, so 6h is generous.
+     */
+    const FRESHNESS_WINDOW_MS = 6 * 60 * 60 * 1000;
+
+    const CAVEATS = {
+        temperature: "uncorrected, sensor housing",
+        relativehumidity: "uncorrected, sensor housing",
+        um003: "raw particle count"
+    };
+
+    let stations = [];
+    let markers = [];
+    let selectedParameter = null;
+    const activeScales = {};
+
+    const displayName = p => (PARAMETERS[p] && PARAMETERS[p].name) || p;
+    const shortName = p => SHORT_NAMES[p] || p;
+    const groupOf = p => (PARAMETERS[p] && PARAMETERS[p].group) || "Other";
+
+    function readingFor(station, parameter) {
+        return station.latestReadings.find(r => r.parameter === parameter) || null;
+    }
+
+    function isCurrent(reading) {
+        if (!reading || !reading.measuredTo) return false;
+        return Date.now() - new Date(reading.measuredTo).getTime() <= FRESHNESS_WINDOW_MS;
+    }
+
+    /** The value only if it is recent enough to stand for conditions now; otherwise null. */
+    function valueFor(station, parameter) {
+        const reading = readingFor(station, parameter);
+        if (!isCurrent(reading)) return null;
+        return reading.value !== null && reading.value !== undefined ? reading.value : null;
+    }
+
+    /** True when a station has a reading for this parameter, but too old to colour. */
+    function isStale(station, parameter) {
+        const reading = readingFor(station, parameter);
+        return reading != null && reading.value != null && !isCurrent(reading);
+    }
+
+    function unitsFor(parameter) {
+        for (const station of stations) {
+            const reading = readingFor(station, parameter);
+            if (reading && reading.units) return reading.units;
+        }
+        return "";
+    }
+
+    /**
+     * Parameters without published health thresholds (CO, NO, particle counts, and the
+     * weather channels) still deserve a readable map, so their bands come from the spread
+     * of what is reporting right now. Flagged as relative in the legend so the colours
+     * aren't mistaken for health categories.
+     */
+    function deriveBreaks(parameter) {
+        const values = stations
+            .map(s => valueFor(s, parameter))
+            .filter(v => v !== null)
+            .sort((a, b) => a - b);
+        if (values.length < 5) return null;
+        const at = fraction => values[Math.floor((values.length - 1) * fraction)];
+        const breaks = [at(0.2), at(0.4), at(0.6), at(0.8)];
+        return breaks.every((b, i) => i === 0 || b > breaks[i - 1]) ? breaks : null;
+    }
+
+    function scaleFor(parameter) {
+        if (!activeScales[parameter]) {
+            activeScales[parameter] = SCALES[parameter]
+                ? { breaks: SCALES[parameter], relative: false }
+                : { breaks: deriveBreaks(parameter), relative: true };
+        }
+        return activeScales[parameter];
+    }
+
+    function colorFor(value, parameter) {
+        if (value === null) return NO_DATA_COLOR;
+        const breaks = scaleFor(parameter).breaks;
+        if (!breaks) return COLORS[0];
+        for (let i = 0; i < breaks.length; i++) {
+            if (value <= breaks[i]) return COLORS[i];
+        }
+        return COLORS[COLORS.length - 1];
+    }
+
+    const formatNumber = n => {
+        if (n >= 1000) return Math.round(n).toLocaleString();
+        if (n >= 100) return n.toFixed(0);
+        if (n >= 10) return n.toFixed(1).replace(/\.0$/, "");
+        return n.toFixed(2).replace(/\.?0+$/, "");
+    };
+
+    const formatTime = iso => new Date(iso).toLocaleString(undefined, {
+        day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit"
+    });
+
+    function popupHtml(station) {
+        const rows = station.latestReadings.map(r => {
+            const when = r.measuredTo ? formatTime(r.measuredTo) : "unknown";
+            const selected = r.parameter === selectedParameter ? ' class="selected"' : '';
+            const caveat = CAVEATS[r.parameter]
+                ? ` <span class="muted">(${CAVEATS[r.parameter]})</span>`
+                : '';
+            return `<tr${selected}>
+                        <td>${shortName(r.parameter)}</td>
+                        <td>${formatNumber(r.value)} ${r.units}${caveat}</td>
+                        <td class="muted">${when}</td>
+                    </tr>`;
+        }).join("");
+        const badge = station.lowCostSensor ? '<span class="low-cost-badge">low-cost sensor</span>' : '';
+        return `
+            <div class="station-popup">
+                <h4>${station.name}${badge}</h4>
+                <div style="font-size:12px;color:#555;margin-bottom:6px;">
+                    ${station.countryCode} · ${station.providerName ?? 'unknown provider'}
+                </div>
+                <table>${rows || "<tr><td>No readings yet</td></tr>"}</table>
+            </div>`;
+    }
+
+    const map = L.map('map').setView([48.5, 11.0], 6); // roughly centered on the DACH region
+
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 18,
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+    }).addTo(map);
+
+    // --- pollutant picker (top right) -------------------------------------
+    const picker = L.control({position: 'topright'});
+    picker.onAdd = function () {
+        const div = L.DomUtil.create('div', 'panel');
+        div.innerHTML = `
+            <div class="panel-title">Parameter</div>
+            <select id="parameter-select"></select>
+            <div class="coverage" id="coverage"></div>`;
+        L.DomEvent.disableClickPropagation(div);
+        L.DomEvent.disableScrollPropagation(div);
+        return div;
+    };
+    picker.addTo(map);
+
+    // --- source / freshness panel (bottom left) ---------------------------
+    const info = L.control({position: 'bottomleft'});
+    info.onAdd = function () {
+        const div = L.DomUtil.create('div', 'panel info-panel');
+        div.id = 'info';
+        L.DomEvent.disableClickPropagation(div);
+        return div;
+    };
+    info.addTo(map);
+
+    function renderInfo() {
+        // Only readings recent enough to be shown as current - otherwise a station that
+        // died in 2024 would set "Oldest" and make the whole map look ancient.
+        const times = stations
+            .map(s => readingFor(s, selectedParameter))
+            .filter(r => isCurrent(r) && r.value != null)
+            .map(r => new Date(r.measuredTo).getTime());
+
+        const freshness = times.length === 0
+            ? `<dt>Readings</dt><dd>none within the last 6 hours</dd>`
+            : `<dt>Newest</dt><dd>${formatTime(new Date(Math.max(...times)))}</dd>
+               <dt>Oldest</dt><dd>${formatTime(new Date(Math.min(...times)))}</dd>`;
+
+        document.getElementById('info').innerHTML = `
+            <div class="panel-title">DACH Air Quality</div>
+            <div class="muted">
+                Measurements from <a href="https://openaq.org" target="_blank" rel="noopener">OpenAQ</a>,
+                covering Germany, Austria and Switzerland.
+            </div>
+            <dl>
+                <dt>Showing</dt><dd>${selectedParameter ? displayName(selectedParameter) : '—'}</dd>
+                ${freshness}
+            </dl>
+            <div class="note">
+                Coloured circles are readings from the last 6 hours; stations whose newest
+                value is older are drawn grey, with the actual value and timestamp still in
+                their popup. Times are shown in your local timezone. Only pollutants are
+                mapped - housing temperature and humidity from low-cost sensors appear in
+                station details.
+            </div>`;
+    }
+
+    // --- legend (bottom right) --------------------------------------------
+    const legend = L.control({position: 'bottomright'});
+    legend.onAdd = function () {
+        const div = L.DomUtil.create('div', 'panel');
+        div.id = 'legend';
+        return div;
+    };
+    legend.addTo(map);
+
+    function renderLegend() {
+        const scale = scaleFor(selectedParameter);
+        const units = unitsFor(selectedParameter);
+        const heading = `${shortName(selectedParameter)}${units ? ` <span class="muted">(${units})</span>` : ''}`;
+        const div = document.getElementById('legend');
+
+        if (!scale.breaks) {
+            div.innerHTML = `
+                <div class="panel-title">${heading}</div>
+                <div class="legend-row"><span class="swatch" style="background:${COLORS[0]}"></span>
+                    <span class="band">reporting</span></div>
+                <div class="legend-row"><span class="swatch" style="background:${NO_DATA_COLOR}"></span>
+                    <span class="band">no data</span></div>
+                <div class="note">Too few stations reporting to build a scale.</div>`;
+            return;
+        }
+
+        const bands = scale.relative ? RELATIVE_BANDS : CONCENTRATION_BANDS;
+        const b = scale.breaks;
+        const ranges = [
+            `0 – ${formatNumber(b[0])}`,
+            `${formatNumber(b[0])} – ${formatNumber(b[1])}`,
+            `${formatNumber(b[1])} – ${formatNumber(b[2])}`,
+            `${formatNumber(b[2])} – ${formatNumber(b[3])}`,
+            `over ${formatNumber(b[3])}`
+        ];
+
+        const rows = ranges.map((range, i) => `
+            <div class="legend-row">
+                <span class="swatch" style="background:${COLORS[i]}"></span>
+                <span class="range">${range}</span>
+                <span class="band">${bands[i]}</span>
+            </div>`).join("");
+
+        div.innerHTML = `
+            <div class="panel-title">${heading}</div>
+            ${rows}
+            <div class="legend-row">
+                <span class="swatch" style="background:${NO_DATA_COLOR}"></span>
+                <span class="range">—</span>
+                <span class="band">no reading in 6 h</span>
+            </div>
+            <div class="note">${scale.relative
+                ? 'Bands split the stations currently reporting into fifths. A relative scale, not a health threshold.'
+                : 'Simplified bands based on EU and WHO guidance. Not an official air quality index.'}</div>`;
+    }
+
+    function renderMarkers() {
+        let current = 0;
+        let stale = 0;
+        markers.forEach(({marker, station}) => {
+            const value = valueFor(station, selectedParameter);
+            if (value !== null) {
+                current++;
+            } else if (isStale(station, selectedParameter)) {
+                stale++;
+            }
+            marker.setStyle({
+                fillColor: colorFor(value, selectedParameter),
+                fillOpacity: value !== null ? 0.85 : 0.3
+            });
+            marker.setRadius(value !== null ? 7 : 4);
+            marker.setPopupContent(popupHtml(station));
+        });
+
+        const staleNote = stale > 0 ? `, ${stale} last reported earlier` : '';
+        document.getElementById('coverage').textContent =
+            `${current} of ${markers.length} stations reporting now${staleNote}`;
+    }
+
+    function selectParameter(parameter) {
+        selectedParameter = parameter;
+        renderLegend();
+        renderMarkers();
+        renderInfo();
+    }
+
+    /**
+     * Everything reporting that we're willing to put on the map. Filtering by what we
+     * exclude rather than what we allow means a pollutant OpenAQ adds later still shows up
+     * on its own, instead of silently vanishing because it wasn't on a hardcoded list.
+     */
+    function availableParameters() {
+        const present = new Set();
+        stations.forEach(s => s.latestReadings.forEach(r => present.add(r.parameter)));
+
+        const mappable = [...present].filter(p => groupOf(p) !== UNMAPPED_GROUP);
+        const ordered = PARAMETER_ORDER.filter(p => mappable.includes(p));
+        const rest = mappable.filter(p => !PARAMETER_ORDER.includes(p)).sort();
+        return [...ordered, ...rest];
+    }
+
+    fetch('/api/stations')
+        .then(res => res.json())
+        .then(data => {
+            stations = data.filter(s => s.latitude != null && s.longitude != null);
+
+            markers = stations.map(station => {
+                const marker = L.circleMarker([station.latitude, station.longitude], {
+                    radius: 6,
+                    color: '#1f2937',
+                    weight: 1,
+                    fillColor: NO_DATA_COLOR,
+                    fillOpacity: 0.3
+                }).addTo(map);
+                marker.bindPopup(popupHtml(station));
+                return {marker, station};
+            });
+
+            const parameters = availableParameters();
+            const select = document.getElementById('parameter-select');
+
+            if (parameters.length === 0) {
+                select.innerHTML = '<option>No readings yet</option>';
+                select.disabled = true;
+                document.getElementById('coverage').textContent =
+                    `${markers.length} stations, none reporting yet`;
+                renderInfo();
+                return;
+            }
+
+            const hasCurrentData = p => stations.some(s => valueFor(s, p) !== null);
+
+            select.innerHTML = parameters
+                .map(p => {
+                    const suffix = hasCurrentData(p) ? '' : ' — no current data';
+                    return `<option value="${p}">${displayName(p)}${suffix}</option>`;
+                })
+                .join("");
+            select.addEventListener('change', e => selectParameter(e.target.value));
+
+            // Open on something worth looking at rather than an all-grey map.
+            const initial = parameters.find(hasCurrentData) || parameters[0];
+            select.value = initial;
+            selectParameter(initial);
+        })
+        .catch(err => {
+            console.error('Failed to load stations', err);
+            document.getElementById('map').insertAdjacentHTML('beforeend',
+                '<div style="position:absolute;top:10px;left:50px;z-index:1000;background:#fee2e2;padding:8px 12px;border-radius:6px;">Could not load station data - is the backend running?</div>');
+        });
+</script>
+</body>
+</html>
