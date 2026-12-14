@@ -28,24 +28,13 @@ import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
 
 /**
- * Thin wrapper around the OpenAQ v3 API. Handles pagination; does not retry on
- * its own - callers (the ingestion jobs) decide whether/how to retry a failed station.
+ * Thin wrapper around the OpenAQ v3 API. Handles pagination;
  */
 @Component
 public class OpenAqClient {
 
     private static final Logger log = LoggerFactory.getLogger(OpenAqClient.class);
     private static final DateTimeFormatter ISO_FORMAT = DateTimeFormatter.ISO_INSTANT;
-
-    /**
-     * Spring's own read timeout (configured on JdkClientHttpRequestFactory in
-     * RestClientConfig) doesn't reliably abort a hung request in every environment -
-     * see spring-projects/spring-framework#31911, which only fixed this for one of the
-     * two internal request code paths. So we enforce a hard ceiling ourselves here,
-     * on top of Spring's: whatever the underlying HttpClient is doing, we stop waiting
-     * after NETWORK_CALL_TIMEOUT and move on, instead of blocking the ingestion
-     * scheduler thread indefinitely on a single stuck sensor.
-     */
     private static final Duration NETWORK_CALL_TIMEOUT = Duration.ofSeconds(35);
     private static final ExecutorService NETWORK_EXECUTOR = Executors.newCachedThreadPool(runnable -> {
         Thread thread = new Thread(runnable, "openaq-http-call");
@@ -61,10 +50,6 @@ public class OpenAqClient {
         this.properties = properties;
     }
 
-    /**
-     * Fetches every location for a given OpenAQ country ID, following pagination
-     * until a page comes back with fewer rows than the page size.
-     */
     public List<OpenAqLocation> fetchLocationsForCountry(int countryId) {
         List<OpenAqLocation> all = new ArrayList<>();
         int page = 1;
@@ -97,15 +82,6 @@ public class OpenAqClient {
         return all;
     }
 
-    /**
-     * Runs one blocking RestClient call on a worker thread and gives up waiting after
-     * NETWORK_CALL_TIMEOUT, converting a timeout or any underlying failure into our own
-     * exception type. We can't force the JDK HttpClient to actually abandon a stuck
-     * socket read (java.net.http doesn't reliably honor thread interruption here), so the
-     * worker thread may keep running in the background - but the caller (and the
-     * ingestion scheduler thread it runs on) is freed to move on to the next sensor
-     * instead of hanging indefinitely.
-     */
     private static <T> T callWithHardTimeout(Supplier<T> call, String contextMessage) {
         Future<T> future = NETWORK_EXECUTOR.submit(call::get);
         try {
@@ -126,12 +102,6 @@ public class OpenAqClient {
         }
     }
 
-    /**
-     * Wraps any RestClient failure into our own exception type so every caller
-     * gets consistent skip/retry handling - whether OpenAQ sent back an HTTP error
-     * status (429, 500, ...) or the request failed at the network level entirely
-     * (timeout, connection reset, etc., which carries no status code or headers).
-     */
     private static OpenAqClientException wrapClientException(RestClientException e, String contextMessage) {
         if (e instanceof RestClientResponseException responseException) {
             int status = responseException.getStatusCode().value();
@@ -143,13 +113,6 @@ public class OpenAqClient {
                 "%s: %s".formatted(contextMessage, e.getMessage()), e, -1, null);
     }
 
-    /**
-     * Parses how many seconds to wait before retrying, if the response told us.
-     * OpenAQ doesn't send the standard Retry-After header - it uses its own
-     * x-ratelimit-reset (seconds until the current rate-limit window resets),
-     * documented at https://docs.openaq.org/using-the-api/rate-limits. We check
-     * both, in case that ever changes.
-     */
     private static Long parseRetryAfterSeconds(RestClientResponseException e) {
         if (e.getResponseHeaders() == null) {
             return null;
@@ -164,18 +127,10 @@ public class OpenAqClient {
         try {
             return Long.parseLong(header.trim());
         } catch (NumberFormatException parseError) {
-            return null; // Retry-After can also be an HTTP-date; not handling that form here
+            return null;
         }
     }
 
-    /**
-     * Fetches the most recent value for every sensor at one location, in a single request.
-     * This is what keeps the map fresh: a station with six sensors costs one call here
-     * instead of six against /v3/sensors/{id}/measurements, which matters a great deal
-     * when OpenAQ only allows about one request per second.
-     * <p>
-     * No pagination loop: a location has a handful of sensors, well under one page.
-     */
     public List<OpenAqLatestValue> fetchLatestForLocation(long locationId) {
         OpenAqLatestResponse response = callWithHardTimeout(() -> restClient.get()
                         .uri(uriBuilder -> uriBuilder
@@ -189,18 +144,13 @@ public class OpenAqClient {
         return response == null || response.results() == null ? List.of() : response.results();
     }
 
-    /**
-     * Fetches measurements for one sensor in [from, to), paginating as needed.
-     * IMPORTANT: always pass an explicit range - the endpoint defaults to returning
-     * the OLDEST data first if no datetime_from/datetime_to is given.
-     */
     public List<OpenAqMeasurement> fetchMeasurements(long sensorId, Instant from, Instant to) {
         List<OpenAqMeasurement> all = new ArrayList<>();
         int page = 1;
         int pageSize = properties.measurementsPageSize();
 
         while (true) {
-            final int currentPage = page; // page is reassigned below, so the lambda needs its own final copy
+            final int currentPage = page;
             OpenAqMeasurementsResponse response = callWithHardTimeout(() -> restClient.get()
                             .uri(uriBuilder -> uriBuilder
                                     .path("/v3/sensors/{sensorId}/measurements")
