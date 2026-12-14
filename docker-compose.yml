@@ -28,7 +28,7 @@ services:
       DB_PASSWORD: ${DB_PASSWORD:-dach_air_quality}
       OPENAQ_API_KEY: ${OPENAQ_API_KEY:?Set OPENAQ_API_KEY in your .env file}
     ports:
-      - "8081:8080"   # host:container - something else on this machine already holds 8080
+      - "8081:8080"
 
 volumes:
   pgdata:
