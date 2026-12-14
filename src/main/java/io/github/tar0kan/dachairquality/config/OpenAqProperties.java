@@ -8,14 +8,7 @@ import org.springframework.validation.annotation.Validated;
 import java.util.List;
 
 /**
- * Binds to the "openaq" prefix in application.yml.
- * The API key is read from an environment variable (OPENAQ_API_KEY) via
- * ${OPENAQ_API_KEY} in application.yml - it is never hardcoded or committed.
- * <p>
- * Validated so a missing key stops startup outright. The yml falls back to an empty
- * string, which previously let the app boot looking perfectly healthy and then fail
- * every single OpenAQ call with a 401 - the logs filled with skipped stations and said
- * nothing about the actual cause. Failing fast at startup is far cheaper to diagnose.
+ * Binds to the "openaq" prefix in application.yml
  */
 @Validated
 @ConfigurationProperties(prefix = "openaq")
