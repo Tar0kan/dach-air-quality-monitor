@@ -14,7 +14,7 @@ spec:
     spec:
       containers:
         - name: app
-          image: dach-air-quality-monitor:latest   # build + push this yourself; not on a public registry
+          image: dach-air-quality-monitor:latest
           ports:
             - containerPort: 8080
           envFrom:
