@@ -38,10 +38,6 @@ public class Sensor {
     @Column(nullable = false, length = 16)
     private SensorStatus status = SensorStatus.ACTIVE;
 
-    /**
-     * Watermark: the end of the last measurement window successfully ingested
-     * for this sensor. The next ingestion run uses this as datetime_from.
-     */
     @Column(name = "last_measured_to")
     private Instant lastMeasuredTo;
 
