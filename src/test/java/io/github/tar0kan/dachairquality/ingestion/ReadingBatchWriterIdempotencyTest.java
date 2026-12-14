@@ -42,6 +42,12 @@ class ReadingBatchWriterIdempotencyTest {
         registry.add("spring.datasource.url", postgres::getJdbcUrl);
         registry.add("spring.datasource.username", postgres::getUsername);
         registry.add("spring.datasource.password", postgres::getPassword);
+
+        // Context startup requires an OpenAQ key, since OpenAqProperties is @Validated.
+        // This test never calls OpenAQ - it drives the batch writer directly - so a
+        // placeholder is enough, and it keeps "mvn verify" green for anyone who clones
+        // the repo without having registered for a key.
+        registry.add("openaq.api-key", () -> "test-key-unused");
     }
 
     @Autowired
