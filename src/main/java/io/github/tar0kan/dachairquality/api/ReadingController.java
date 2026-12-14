@@ -27,11 +27,6 @@ public class ReadingController {
         this.readingRepository = readingRepository;
     }
 
-    /**
-     * Raw time series for one sensor (identified by our internal id, from GET /api/stations).
-     * Example: GET /api/sensors/42/readings?from=2026-12-01T00:00:00Z&to=2026-12-09T00:00:00Z
-     * Defaults to the last 24 hours if from/to are omitted.
-     */
     @GetMapping("/api/sensors/{sensorId}/readings")
     public List<ReadingDto> getReadings(@PathVariable Long sensorId,
                                          @RequestParam(required = false) String from,
