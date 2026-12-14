@@ -3,7 +3,7 @@ kind: Service
 metadata:
   name: postgres
 spec:
-  clusterIP: None   # headless - StatefulSet pods are addressed directly
+  clusterIP: None
   selector:
     app: postgres
   ports:
