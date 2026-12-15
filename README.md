@@ -9,6 +9,12 @@ Leaflet map.
 **Stack:** Java 21, Spring Boot 3.3 (Web, Data JPA, Actuator, Validation), PostgreSQL 16,
 Flyway, Testcontainers, Docker Compose, Kubernetes, Leaflet.
 
+**Highlights**
+
+- **Idempotent ingestion.** A unique constraint on `(sensor_id, measured_from)` plus `ON CONFLICT DO NOTHING` makes re-ingesting an overlapping window a no-op, verified by an integration test against a real Postgres in Testcontainers.
+- **Designed around a rate limit.** OpenAQ allows ~1 request/second. Polling 5,856 sensors individually takes ~2 hours against a 30-minute refresh; switching to the per-location endpoint cuts a pass to ~314 requests and ~6 minutes.
+- **Production-shaped deployment.** Multi-stage Docker build, Kubernetes manifests with liveness and readiness probes wired to Actuator, Flyway migrations, and config and secrets split across ConfigMap and Secret.
+
 ---
 
 ## Data model
